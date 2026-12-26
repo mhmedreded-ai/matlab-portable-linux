@@ -326,6 +326,31 @@ init_portable_prefix() {
   touch "$marker"
 }
 
+detect_monitor_scale() {
+  if [[ -n "${MATLAB_SCALE:-}" ]]; then
+    printf '%s\n' "$MATLAB_SCALE"
+    return 0
+  fi
+  if command -v hyprctl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    local detected
+    detected="$(hyprctl monitors -j 2>/dev/null | python3 -c '
+import json, sys
+try:
+    ms = json.load(sys.stdin)
+    focused = next((m for m in ms if m.get("focused")), ms[0] if ms else None)
+    if focused and isinstance(focused.get("scale"), (int, float)):
+        print("%g" % focused["scale"])
+except Exception:
+    pass
+' 2>/dev/null || true)"
+    if [[ -n "$detected" ]]; then
+      printf '%s\n' "$detected"
+      return 0
+    fi
+  fi
+  printf '1\n'
+}
+
 main() {
   local script_dir matlab_exe_linux matlab_root_linux matlab_release
   local wine_prefix="" existing_prefix_mode=0
@@ -371,9 +396,20 @@ EOF
   export WINENTSYNC=1
   export WINEFSYNC=1
   export WINEESYNC=1
-  export WINEDEBUG=-all
+  export WINEDEBUG="${WINEDEBUG:--all}"
+  local matlab_scale
+  matlab_scale="$(detect_monitor_scale)"
   export cefdisablegpu=1
   export MW_CEF_ARGS="--disable-gpu --disable-gpu-compositing --no-sandbox"
+  if command -v python3 >/dev/null 2>&1; then
+    if python3 - "$matlab_scale" <<'PY' >/dev/null 2>&1
+import sys
+sys.exit(0 if float(sys.argv[1]) > 1.01 else 1)
+PY
+    then
+      MW_CEF_ARGS="$MW_CEF_ARGS --force-device-scale-factor=$matlab_scale"
+    fi
+  fi
   export _JAVA_OPTIONS="-Dawt.useSystemAAFontSettings=on -Dswing.aatext=true -Dsun.java2d.d3d=false"
 
   local gpu_mode="Mesa/Intel/AMD OpenGL"
@@ -414,6 +450,8 @@ EOF
     printf 'WORK_DIR=%s\n' "$work_dir"
     printf 'WORK_DIR_WIN=%s\n' "$work_dir_win"
     printf 'GPU_MODE=%s\n' "$gpu_mode"
+    printf 'MATLAB_SCALE=%s\n' "$matlab_scale"
+    printf 'MW_CEF_ARGS=%s\n' "$MW_CEF_ARGS"
     printf 'CMD=wine %q' "$matlab_exe_win"
     for arg in ${default_args[@]+"${default_args[@]}"} "$@"; do
       printf ' %q' "$arg"
@@ -450,7 +488,35 @@ EOF
   fi
 
   cd "$work_dir"
-  exec wine "$matlab_exe_win" ${default_args[@]+"${default_args[@]}"} "$@"
+  local wine_pid=""
+  local interrupted=0
+  _cleanup_matlab() {
+    interrupted=1
+    if [[ -n "$wine_pid" ]] && kill -0 "$wine_pid" 2>/dev/null; then
+      kill -TERM "$wine_pid" 2>/dev/null || true
+    fi
+    if command -v wineserver >/dev/null 2>&1; then
+      wineserver -w >/dev/null 2>&1 &
+      local ws_wait=$!
+      local i
+      for i in $(seq 1 10); do
+        kill -0 "$ws_wait" 2>/dev/null || return 0
+        sleep 1
+      done
+      kill "$ws_wait" 2>/dev/null || true
+      wineserver -k >/dev/null 2>&1 || true
+    fi
+  }
+  trap '_cleanup_matlab' INT TERM
+
+  wine "$matlab_exe_win" ${default_args[@]+"${default_args[@]}"} "$@" &
+  wine_pid=$!
+  local rc=0
+  wait "$wine_pid" || rc=$?
+  if (( ! interrupted )) && command -v wineserver >/dev/null 2>&1; then
+    wineserver -w >/dev/null 2>&1 || true
+  fi
+  exit "$rc"
 }
 
 main "$@"

@@ -57,7 +57,8 @@ chmod +x run-matlab.sh
 - **Self-contained prefix (`.wine-matlab`):** Created next to `run-matlab.sh` on first launch and symlinked to your MATLAB folder without copying the 30+ GB installation.
 - **Crisp fonts offline:** Enables Windows ClearType RGB smoothing (`FontSmoothing=2`, `FontSmoothingType=2`, `FontSmoothingOrientation=1`), links host TrueType fonts from `/usr/share/fonts`, and enables Java Swing anti-aliasing (`-Dawt.useSystemAAFontSettings=on -Dswing.aatext=true -Dsun.java2d.d3d=false`).
 - **Auto GPU detection:** Uses NVIDIA PRIME offload + NVIDIA EGL ICD (`/usr/share/glvnd/egl_vendor.d/10_nvidia.json`) when present to avoid Mesa DRI2 stalls, and falls back to Mesa/Intel/AMD OpenGL otherwise.
-- **Low-overhead Wine & CEF:** Enables `WINENTSYNC=1`, `WINEFSYNC=1`, `WINEESYNC=1`, `WINEDEBUG=-all`, and CPU compositing for `MATLABWebUI.exe` (`cefdisablegpu=1`, `MW_CEF_ARGS`) while keeping `-nosoftwareopengl` for hardware-accelerated 3D figures.
+- **Low-overhead Wine & CEF:** Enables `WINENTSYNC=1`, `WINEFSYNC=1`, `WINEESYNC=1`, `WINEDEBUG="${WINEDEBUG:--all}"`, and CPU compositing for `MATLABWebUI.exe` (`cefdisablegpu=1`, `MW_CEF_ARGS`) with automatic HiDPI monitor scale detection (`hyprctl monitors -j` or `MATLAB_SCALE`) while keeping `-nosoftwareopengl` for hardware-accelerated 3D figures.
+- **Clean shutdown:** Forwards `INT`/`TERM` to `wine` and waits on `wineserver -w` (with a timeout fallback on forced termination) so no orphaned `wineserver` or `winedevice.exe` processes remain after exit.
 - **Pre-seeded preferences:** Sets `JavaMemHeapMax=I2048` (2048 MB), disables Current Folder Source Control polling and CEIP telemetry, disables upgrade popups, and starts in `~/Projects/matlab-work` so MATLAB does not index dotfiles in `$HOME`.
 
 ## Options & Troubleshooting

@@ -22,3 +22,24 @@
 ### Secrets / Local configs excluded
 - No secrets or API keys are used by this project.
 - Host-specific `/etc/fstab` mount entry, `/etc/fstab.bak.*`, `/home/omen/Games/matlab-prefix` symlink, and `/home/omen/.cache/matlab-launch.log` remain local only.
+
+## 2026-12-26 — End-to-End QA, Hyprland Window Rules, HiDPI CEF Scaling & Clean Shutdown
+
+### What was built/changed
+- Ran full 6-scenario E2E QA (OpenGL/2D/3D, Hyprland windows/popups, Editor/`Z:\`/Clipboard, Audio, CEF/Help/DPI, Clean Shutdown) on Omarchy (Hyprland 0.57.2 / XWayland, RTX 5060 Laptop GPU, `eDP-1` scale `1.25`).
+- Updated `run-matlab.sh`:
+  - Made `WINEDEBUG` overridable (`WINEDEBUG="${WINEDEBUG:--all}"`).
+  - Added `detect_monitor_scale()` (via `MATLAB_SCALE` override or `hyprctl monitors -j`) to append `--force-device-scale-factor=<scale>` to `MW_CEF_ARGS` on HiDPI displays (`1.25` detected automatically).
+  - Replaced `exec wine` with a supervised child process + `INT`/`TERM` trap + `wineserver -w` wait (with forced-shutdown timeout fallback) to prevent orphaned `wineserver`/`winedevice.exe`.
+- Added local Hyprland rule module `~/.config/hypr/matlab.lua` (required from `~/.config/hypr/hyprland.lua`) using Omarchy's `o.window(...)`: floats secondary `matlab.exe` windows (figures, dialogs, help, web browser, popups) with `no_follow_mouse = true`, while keeping the main `MATLAB R2022b` desktop window tiled.
+- Validated Hyprland (`hyprctl reload && hyprctl configerrors` — zero errors) and re-ran full QA (`v2`).
+
+### Issues encountered & fixes
+- **Secondary MATLAB windows tiled and squeezed (`384×233`) + XWayland resize storm (`1088` `warn:x11drv:handle_state_change`):** Added `~/.config/hypr/matlab.lua` -> figures (`448×380`), dialogs (`210×66`), `Help` (`768×467`), and `Web Browser` (`768×467`) now float cleanly while `MATLAB R2022b` stays tiled; `handle_state_change` warnings dropped **78.7%** (`1088` → `232`).
+- **CEF rendered at scale `1` on 1.25× HiDPI monitor:** Fixed via `detect_monitor_scale()` appending `--force-device-scale-factor=1.25` to `MW_CEF_ARGS`. Verified `MATLAB R2022b` exposes `s.matlab.desktop.DisplayScaleFactor` (currently `1`, configurable per-user for `omen` only if desired).
+- **Orphaned `wineserver` / `winedevice.exe` after `SIGTERM`:** Fixed via supervised `wine` + `INT`/`TERM` trap + `wineserver -w`. Verified `ALL_EXITED` with empty post-exit `ps` output.
+- **Confirmed clean (no fix needed):** Hardware OpenGL (`4.6.0 NVIDIA 620.85.02`, `GL_SOFTWARE=0`, `0.090s` 3D rotation), Clipboard both ways (`Wayland ↔ MATLAB` incl. UTF-8 Arabic), Audio (`winepulse.drv`, 4 in / 3 out, `sound()` OK, zero warnings), Editor/`Z:\` (`SCRIPT_RUN_VAL=55`, `NEW_DOC=OK`), Help/CEF (`DOC_SIN=OK`, `WEB_BLANK=OK`, zero crash dumps).
+- **Python quoting bug caught in dry-run:** Escaped quotes inside f-string in `detect_monitor_scale()` silently fell back to `1`; replaced with `"%g" % focused["scale"]` and re-verified `MATLAB_SCALE=1.25`.
+
+### Secrets / Local configs excluded
+- No secrets used. Host `~/.config/hypr/matlab.lua` and `~/.config/hypr/hyprland.lua` remain local only.
