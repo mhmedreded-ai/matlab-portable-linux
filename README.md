@@ -30,6 +30,21 @@ Place `run-matlab.sh` alongside your existing Windows `MATLAB` / `R2022b` direct
 ./bin/win64/MATLAB.exe
 ```
 
+## Existing Wine Prefix Mode (Zero-Copy Dual-Boot)
+
+If you already have a working Wine prefix (for example, on a shared Arch/Linux partition mounted at `/mnt/arch`), symlink it to `~/Games/matlab-prefix` or pass `MATLAB_PREFIX`:
+
+```bash
+# Example: zero-copy symlink to an auto-mounted Arch partition
+ln -sfn /mnt/arch/home/myarch/Games/matlab-prefix ~/Games/matlab-prefix
+./run-matlab.sh
+
+# Or override explicitly
+MATLAB_PREFIX=/path/to/matlab-prefix ./run-matlab.sh
+```
+
+In existing-prefix mode, `run-matlab.sh` detects `drive_c/Program Files/MATLAB/*/bin/win64/MATLAB.exe`, skips `wineboot -u` to preserve the existing `system.reg` and other users' data, avoids creating self-referential symlinks over the MATLAB folder, and seeds preferences once per Linux user via `.portable-initialized-$USER`.
+
 ## Quick Start
 
 ```bash

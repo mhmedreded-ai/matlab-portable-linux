@@ -264,6 +264,40 @@ PY
   fi
 }
 
+find_matlab_in_prefix() {
+  local prefix="$1"
+  local candidate
+  local prev_nullglob
+  prev_nullglob="$(shopt -p nullglob || true)"
+  shopt -s nullglob
+
+  for candidate in \
+    "$prefix/drive_c/Program Files/MATLAB"/*/bin/win64/MATLAB.exe
+  do
+    if [[ -f "$candidate" ]]; then
+      eval "$prev_nullglob"
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  eval "$prev_nullglob"
+  return 1
+}
+
+init_existing_prefix_user() {
+  local prefix="$1"
+  local release="$2"
+  local work_dir_win="$3"
+  local wine_user="${USER:-$(id -un)}"
+  local marker="$prefix/.portable-initialized-$wine_user"
+  [[ -f "$marker" ]] && return 0
+
+  printf '[matlab-portable] First-run setup for user %s on existing prefix %s...\n' "$wine_user" "$prefix"
+  seed_matlab_prefs "$prefix/drive_c/users/$wine_user/AppData/Roaming/MathWorks/MATLAB/$release" "$release" "$work_dir_win"
+  touch "$marker"
+}
+
 init_portable_prefix() {
   local prefix="$1"
   local release="$2"
@@ -294,14 +328,31 @@ init_portable_prefix() {
 
 main() {
   local script_dir matlab_exe_linux matlab_root_linux matlab_release
+  local wine_prefix="" existing_prefix_mode=0
+  local candidate_prefix=""
   script_dir="$(resolve_script_dir)"
 
-  if ! matlab_exe_linux="$(find_matlab_in_dir "$script_dir")"; then
+  if [[ -n "${MATLAB_PREFIX:-}" ]]; then
+    candidate_prefix="$MATLAB_PREFIX"
+  elif [[ -d "$HOME/Games/matlab-prefix" ]]; then
+    candidate_prefix="$HOME/Games/matlab-prefix"
+  fi
+
+  if [[ -n "$candidate_prefix" ]] && matlab_exe_linux="$(find_matlab_in_prefix "$candidate_prefix")"; then
+    existing_prefix_mode=1
+    wine_prefix="$candidate_prefix"
+  elif matlab_exe_linux="$(find_matlab_in_dir "$script_dir")"; then
+    wine_prefix="$script_dir/.wine-matlab"
+  else
     cat >&2 <<EOF
 Error: Could not find bin/win64/MATLAB.exe under:
+  ${candidate_prefix:-$HOME/Games/matlab-prefix}/drive_c/Program Files/MATLAB/*/bin/win64/MATLAB.exe
   $script_dir
 
-Place run-matlab.sh next to your MATLAB installation folder, for example:
+Either mount/link your existing Wine prefix at:
+  $HOME/Games/matlab-prefix  (or set MATLAB_PREFIX=/path/to/prefix)
+
+Or place run-matlab.sh next to your MATLAB installation folder, for example:
   ./R2022b/bin/win64/MATLAB.exe
   ./MATLAB/R2022b/bin/win64/MATLAB.exe
   ./bin/win64/MATLAB.exe
@@ -315,18 +366,7 @@ EOF
     matlab_release="R2022b"
   fi
 
-  if ! command -v wine >/dev/null 2>&1; then
-    cat >&2 <<'EOF'
-Error: 'wine' is not installed or not in PATH.
-Install Wine (wine-staging recommended):
-  Arch Linux:    sudo pacman -S wine-staging
-  Fedora:        sudo dnf install wine
-  Ubuntu/Debian: sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install wine64
-EOF
-    exit 1
-  fi
-
-  export WINEPREFIX="$script_dir/.wine-matlab"
+  export WINEPREFIX="$wine_prefix"
   export WINEARCH=win64
   export WINENTSYNC=1
   export WINEFSYNC=1
@@ -366,6 +406,7 @@ EOF
   (( ! has_sd_arg )) && default_args+=(-sd "$work_dir_win")
 
   if [[ "${MATLAB_LAUNCHER_DRY_RUN:-0}" == "1" ]]; then
+    printf 'PREFIX_MODE=%s\n' "$( (( existing_prefix_mode )) && echo existing || echo portable )"
     printf 'MATLAB_EXE_LINUX=%s\n' "$matlab_exe_linux"
     printf 'MATLAB_ROOT_LINUX=%s\n' "$matlab_root_linux"
     printf 'MATLAB_RELEASE=%s\n' "$matlab_release"
@@ -381,11 +422,32 @@ EOF
     exit 0
   fi
 
-  mkdir -p "$work_dir"
-  init_portable_prefix "$WINEPREFIX" "$matlab_release" "$work_dir_win"
+  if ! command -v wine >/dev/null 2>&1; then
+    cat >&2 <<'EOF'
+Error: 'wine' is not installed or not in PATH.
+Install Wine (wine-staging recommended):
+  Arch Linux:    sudo pacman -S wine-staging
+  Fedora:        sudo dnf install wine
+  Ubuntu/Debian: sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install wine64
+EOF
+    exit 1
+  fi
 
-  mkdir -p "$WINEPREFIX/drive_c/Program Files/MATLAB"
-  ln -sfn "$matlab_root_linux" "$WINEPREFIX/drive_c/Program Files/MATLAB/$matlab_release"
+  mkdir -p "$work_dir"
+  if (( existing_prefix_mode )) && [[ -f "$WINEPREFIX/system.reg" ]]; then
+    init_existing_prefix_user "$WINEPREFIX" "$matlab_release" "$work_dir_win"
+  else
+    init_portable_prefix "$WINEPREFIX" "$matlab_release" "$work_dir_win"
+  fi
+
+  local dst_matlab_dir="$WINEPREFIX/drive_c/Program Files/MATLAB/$matlab_release"
+  local real_src real_dst
+  real_src="$(readlink -f "$matlab_root_linux" 2>/dev/null || printf '%s' "$matlab_root_linux")"
+  real_dst="$(readlink -f "$dst_matlab_dir" 2>/dev/null || printf '%s' "$dst_matlab_dir")"
+  if [[ "$real_src" != "$real_dst" ]]; then
+    mkdir -p "$WINEPREFIX/drive_c/Program Files/MATLAB"
+    ln -sfn "$matlab_root_linux" "$dst_matlab_dir"
+  fi
 
   cd "$work_dir"
   exec wine "$matlab_exe_win" ${default_args[@]+"${default_args[@]}"} "$@"
